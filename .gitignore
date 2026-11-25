@@ -1,0 +1,17 @@
+# Local notes (not published)
+docs
+
+# Editor / tool settings
+.claude
+.idea
+.vscode
+.mcp.json
+
+# Shell / user dotfiles (should never be committed)
+.bash_profile
+.bashrc
+.profile
+.zprofile
+.zshrc
+.gitconfig
+.ripgreprc
