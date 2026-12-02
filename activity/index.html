@@ -21,8 +21,7 @@
 <script>
 "use strict";
 const NAMES=["Other","Walking","Running","Standing","Sitting","Upstairs","Downstairs"];
-const RATE=25, MOVING=new Set([1,2,5,6]);
-const HALF_STRIDE_S={1:0.55,2:0.35,5:0.6,6:0.55};      // fallback when no period is found
+const RATE=25;
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 const add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
 const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
@@ -78,50 +77,25 @@ async function poll(){
 }
 resolveBase().then(poll);
 
-// ---- pose estimation (phone-side thigh measured, everything else guessed)
-const hist=[];                                   // {g, phi, knee}
-let period=null, sinceperiod=0;
+// ---- pose (independent of the classifier): only the phone-side thigh angle is measured.
+// Shanks always hang vertically (knee angle = thigh angle). The other thigh mirrors the measured one
+// around its 2 s mean angle: anti-phase when walking, the same pose when standing or sitting.
+const hist=[];                                   // {g, phi}
 function step(s){
-  const g=nrm([s[0],s[1],s[2]]), lin=[s[3],s[4],s[5]];
+  const g=nrm([s[0],s[1],s[2]]);
   let phi=Math.acos(clamp(dot(g,U),-1,1));       // thigh angle from vertical
   if(phi<0.8 && dot(g,A)>0) phi=-phi;            // small angles may be backwards; large ones are flexion
-  phi+=clamp(dot(lin,A)*0.015,-0.15,0.15);       // show fast jiggle that fused gravity smooths away
-  const prev=hist.length?hist[hist.length-1]:{phi,knee:0};
-  const rate=(phi-prev.phi)*RATE;               // rad/s, + = thigh swinging forward
-  let target=Math.max(phi,0);                    // shank no further forward than vertical
-  if(MOVING.has(announced)) target=Math.max(target,clamp(rate*0.35,0,1.6));   // knee bends in swing
-  const knee=prev.knee+(target-prev.knee)*0.4;
-  hist.push({g,phi,knee}); if(hist.length>RATE*4) hist.shift();
-  if(++sinceperiod>=RATE/2){sinceperiod=0; period=estimatePeriod();}
+  hist.push({g,phi}); if(hist.length>RATE*4) hist.shift();
 }
-function estimatePeriod(){                       // stride period in frames: first autocorrelation peak
-  const n=Math.min(hist.length,RATE*3); if(n<RATE*2) return null;
-  const x=hist.slice(-n).map(h=>h.phi), m=x.reduce((a,b)=>a+b,0)/n, d=x.map(v=>v-m);
-  const e0=d.reduce((a,v)=>a+v*v,0); if(e0<1e-3) return null;
-  const c=[];
-  for(let lag=0;lag<=Math.round(RATE*1.6)&&lag<n-RATE/2;lag++){
-    let s=0; for(let i=lag;i<n;i++) s+=d[i]*d[i-lag]; c.push(s/e0*n/(n-lag));
-  }
-  for(let lag=Math.round(RATE*0.4);lag<c.length-1;lag++)
-    if(c[lag]>0.3&&c[lag]>=c[lag-1]&&c[lag]>=c[lag+1]) return lag;
-  return null;
-}
-function otherLeg(me){
-  if(MOVING.has(announced)){                     // walking-like: same motion, half a stride later
-    const lag=period?Math.round(period/2):Math.round(HALF_STRIDE_S[announced]*RATE);
-    const o=hist[Math.max(0,hist.length-1-lag)]; return {phi:o.phi,knee:o.knee};
-  }
-  if(announced===0){                             // leg shaking: the other leg rests at the average pose
-    const n=Math.min(hist.length,RATE*2); let p=0;
-    for(let i=hist.length-n;i<hist.length;i++) p+=hist[i].phi;
-    p/=n; return {phi:p,knee:Math.max(p,0)};
-  }
-  return {phi:me.phi,knee:me.knee};              // standing / sitting: mirror
+function meanPhi(){
+  const n=Math.min(hist.length,RATE*2); if(!n) return 0;
+  let p=0; for(let i=hist.length-n;i<hist.length;i++) p+=hist[i].phi;
+  return p/n;
 }
 
 // ---- 3D drawing (x = figure's left, y = up, z = figure's front; metres)
 const cv=document.getElementById("c"), ctx=cv.getContext("2d");
-let yaw=0.7, drag=null, pelvisY=0.9, gridShift=0;
+let yaw=0.7, drag=null, pelvisY=0.9;
 cv.addEventListener("pointerdown",e=>{drag={x:e.clientX,yaw}; cv.setPointerCapture(e.pointerId);});
 cv.addEventListener("pointermove",e=>{if(drag) yaw=drag.yaw+(e.clientX-drag.x)*0.01;});
 cv.addEventListener("pointerup",()=>{drag=null;});
@@ -145,35 +119,31 @@ function draw(dt){
   const dark=matchMedia("(prefers-color-scheme: dark)").matches;
   const gray=dark?"#9e9e9e":"#8a8a8a", blue="#1e88e5", gridC=dark?"#333":"#ddd";
   ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
-  const me=hist.length?hist[hist.length-1]:{phi:0,knee:0}, ot=otherLeg(me);
+  const me=hist.length?hist[hist.length-1].phi:0, ot=2*meanPhi()-me;   // thigh angles
   const left=document.getElementById("left").checked;
   const L=left?me:ot, R=left?ot:me;
   // legs relative to the pelvis, then lift the pelvis so the lowest foot touches the ground
   const hipL=[0.1,0,0], hipR=[-0.1,0,0];
-  let lp=legPoints(hipL,L.phi,L.knee), rp=legPoints(hipR,R.phi,R.knee);
+  let lp=legPoints(hipL,L,L), rp=legPoints(hipR,R,R);   // knee = thigh angle: shank hangs vertically
   const target=-Math.min(lp[2][1],rp[2][1]);
   pelvisY+=(target-pelvisY)*0.3;
   const up=p=>[p[0],p[1]+pelvisY,p[2]];
   lp=lp.map(up); rp=rp.map(up);
   const pelvis=[0,pelvisY,0];
-  const lean=announced===2?0.2:announced===5?0.12:0;
-  const neck=add(pelvis,[0,0.55*Math.cos(lean),0.55*Math.sin(lean)]);
-  const head=add(neck,[0,0.14*Math.cos(lean),0.14*Math.sin(lean)]);
-  const moving=MOVING.has(announced), mean=(L.phi+R.phi)/2;
-  const bend=announced===2?1.3:announced===4?0.9:moving?0.35:0.15;
+  const neck=add(pelvis,[0,0.55,0]);
+  const head=add(neck,[0,0.14,0]);
+  const mean=(L+R)/2, bend=0.3;
   const arm=(side,legPhi)=>{
     const sh=add(neck,[side*0.18,-0.03,0]);
-    const a=moving?clamp(-0.8*(legPhi-mean),-0.7,0.7):announced===4?0.3:0.05;
+    const a=clamp(-0.8*(legPhi-mean),-0.7,0.7);   // swings opposite to the same-side leg
     const el=add(sh,scl([0,-Math.cos(a),Math.sin(a)],0.3));
     return [sh,el,add(el,scl([0,-Math.cos(a+bend),Math.sin(a+bend)],0.28))];
   };
-  const aL=arm(1,L.phi), aR=arm(-1,R.phi);
-  // ground grid; scrolls when moving, so walking looks like walking
-  const speed={1:1.3,2:3.0,5:0.5,6:0.6}[announced]||0;
-  gridShift=(gridShift+speed*dt)%0.25;
+  const aL=arm(1,L), aR=arm(-1,R);
+  // ground grid
   ctx.strokeStyle=gridC; ctx.lineWidth=1;
   for(let i=-6;i<=6;i++){
-    const z=i*0.25-gridShift;
+    const z=i*0.25;
     let a=proj([-1.5,0,z]),b=proj([1.5,0,z]); ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
     a=proj([i*0.25,0,-1.5]); b=proj([i*0.25,0,1.5]); ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
   }
@@ -211,8 +181,7 @@ function loop(now){
   const name=announced>=0?NAMES[announced]:"-";
   document.getElementById("a").textContent=name;
   document.getElementById("s").textContent=age===null?"waiting for data...":
-    `last window: ${label>=0?NAMES[label]:"-"} · data ${age.toFixed(1)} s old`+
-    (MOVING.has(announced)&&period?` · stride ${(period/RATE).toFixed(2)} s`:"");
+    `last window: ${label>=0?NAMES[label]:"-"} · data ${age.toFixed(1)} s old`;
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
