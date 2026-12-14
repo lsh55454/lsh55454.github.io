@@ -12,7 +12,7 @@
  @media (prefers-color-scheme:dark){html,body{background:#121212;color:#eee}.m{color:#aaa}}
 </style></head><body>
 <canvas id="c"></canvas>
-<div id="top"><div class="m">Current activity</div><div id="a">-</div><div class="m" id="s">waiting for data...</div></div>
+<div id="top"><div class="m">Current activity</div><div id="a">-</div><div class="m" id="s">현재 모바일 기기가 연결되지 않았습니다. 확인을 위해서는 중계 터널링이 필요합니다.</div></div>
 <div id="bar">
  <button id="cs">Calibrate: I'm standing</button><button id="ct">Calibrate: I'm sitting</button>
  <label><input type="checkbox" id="left" checked> phone in left pocket</label>
@@ -180,7 +180,7 @@ function loop(now){
   draw(dt);
   const name=announced>=0?NAMES[announced]:"-";
   document.getElementById("a").textContent=name;
-  document.getElementById("s").textContent=age===null?"waiting for data...":
+  document.getElementById("s").textContent=age===null?"현재 모바일 기기가 연결되지 않았습니다. 확인을 위해서는 중계 터널링이 필요합니다.":
     `last window: ${label>=0?NAMES[label]:"-"} · data ${age.toFixed(1)} s old`;
   requestAnimationFrame(loop);
 }
