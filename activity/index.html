@@ -30,7 +30,7 @@ const nrm=a=>{const n=Math.hypot(a[0],a[1],a[2])||1;return scl(a,1/n);};
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 
 // ---- calibration: gravity direction in the phone frame when standing / sitting.
-// Defaults are the training-set means of the Standing and Sitting classes.
+// Defaults are the Standing and Sitting means of the original recording (dataset/).
 function loadRef(k,d){try{const v=JSON.parse(localStorage.getItem(k));return Array.isArray(v)&&v.length===3?v:d;}catch(e){return d;}}
 let refStand=loadRef("refStand",[2.8,-9.3,-0.8]), refSit=loadRef("refSit",[-9.2,-0.8,-3.3]);
 let U, A;   // thigh axis (hip -> knee) and thigh front, both in the phone frame
